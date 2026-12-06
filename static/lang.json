@@ -69,7 +69,8 @@
       "ready": "3D-Modell fertig. Download startet.",
       "polling": "Verarbeitung läuft... das kann mehrere Minuten dauern.",
       "pollingError": "Server beim Abfragen des Status nicht erreichbar.",
-      "failed": "Verarbeitung fehlgeschlagen. Details siehe Meshroom-Ausgabe unten."
+      "failed": "Verarbeitung fehlgeschlagen: {message}",
+      "failedGeneric": "Unbekannter Fehler. Details siehe Meshroom-Ausgabe unten."
     }
   },
   "en": {
@@ -142,7 +143,8 @@
       "ready": "3D model ready. Download starting.",
       "polling": "Processing... this can take several minutes.",
       "pollingError": "Server unreachable while polling status.",
-      "failed": "Processing failed. See the Meshroom output below for details."
+      "failed": "Processing failed: {message}",
+      "failedGeneric": "Unknown error. See the Meshroom output below for details."
     }
   }
 }

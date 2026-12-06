@@ -79,6 +79,33 @@ def parse_step_line(line: str) -> tuple[int, int, str] | None:
     return int(match.group(1)), int(match.group(2)), match.group(3)
 
 
+# Known AliceVision failure messages, mapped to a short explanation a
+# non-technical user can act on. Falls back to showing the raw AliceVision
+# error line if nothing matches.
+KNOWN_ERROR_HINTS = [
+    (
+        "has no valid views with estimated poses",
+        "Die 3D-Rekonstruktion ist fehlgeschlagen: Aus den Fotos konnten keine "
+        "verlässlichen Kamerapositionen berechnet werden. Meist liegt das an zu "
+        "wenigen oder zu wenig überlappenden Fotos. Mehr Fotos mit mehr "
+        "Überlappung zwischen den Aufnahmen machen und erneut versuchen.",
+    ),
+]
+
+_ERROR_LINE_PATTERN = re.compile(r"\[error\]\s*(.+)")
+
+
+def detect_error_message(line: str) -> str | None:
+    match = _ERROR_LINE_PATTERN.search(line)
+    if not match:
+        return None
+    raw_message = match.group(1).strip()
+    for signature, hint in KNOWN_ERROR_HINTS:
+        if signature in raw_message:
+            return hint
+    return raw_message
+
+
 LOG_TAIL_BYTES = 20_000
 
 # scan_id -> {"stage": ..., "current": int, "total": int, "step": str | None}
@@ -240,6 +267,7 @@ def run_meshroom(
         "step_index": 0,
         "step_total": 0,
         "steps": [],
+        "error_message": None,
     }
 
     log_file = scan_dir / "meshroom.log"
@@ -271,6 +299,10 @@ def run_meshroom(
                     progress["step"] = step_name
                     progress["step_index"] = step_index
                     progress["step_total"] = step_total
+
+                error_message = detect_error_message(line)
+                if error_message:
+                    progress["error_message"] = error_message
             return_code = process.wait()
             if return_code != 0:
                 log.write(f"\nMeshroom process failed with exit code {return_code}\n")
@@ -280,6 +312,7 @@ def run_meshroom(
         except Exception as exc:
             log.write(f"\nMeshroom process failed: {exc}\n")
             progress["stage"] = "failed"
+            progress["error_message"] = str(exc)
 
 
 def list_drives() -> list[dict]:
@@ -471,6 +504,7 @@ def get_scan_status(scan_id: str) -> dict:
         "meshroom_step_index": progress.get("step_index", 0),
         "meshroom_step_total": progress.get("step_total", 0),
         "meshroom_steps": progress.get("steps", []),
+        "error_message": progress.get("error_message"),
     }
 
 
