@@ -19,7 +19,6 @@ const logOutput = document.getElementById("logOutput");
 const settingsModalEl = document.getElementById("settingsModal");
 const settingsModal = new bootstrap.Modal(settingsModalEl);
 const settingMeshroomPath = document.getElementById("settingMeshroomPath");
-const settingSegModelPath = document.getElementById("settingSegModelPath");
 const settingPort = document.getElementById("settingPort");
 const settingLanguage = document.getElementById("settingLanguage");
 const settingQuality = document.getElementById("settingQuality");
@@ -304,7 +303,6 @@ async function openSettings() {
     }
     const settings = await res.json();
     settingMeshroomPath.value = settings.meshroom_path || "";
-    settingSegModelPath.value = settings.segmentation_model_path || "";
     settingPort.value = settings.port || 8000;
     settingLanguage.value = settings.default_language || "de";
     settingQuality.value = settings.defaults?.quality || "normal";
@@ -329,7 +327,6 @@ async function saveSettings() {
       texture_side: settingTextureSide.value,
       depthmap_downscale: settingDepthScale.value,
     },
-    segmentation_model_path: settingSegModelPath.value.trim(),
   };
 
   try {

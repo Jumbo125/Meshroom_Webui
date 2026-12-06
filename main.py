@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from rembg import new_session, remove
 
 SCANS_DIR = Path("./scans")
 STATIC_DIR = Path(__file__).parent / "static"
@@ -44,10 +45,43 @@ FALLBACK_CONFIG = {
         "texture_side": "4096",
         "depthmap_downscale": "2",
     },
-    "segmentation_model_path": "",
 }
 
+# Background removal runs on every upload before Meshroom sees the images.
+# isnet-general-use is a class-agnostic saliency model (unlike AliceVision's
+# own ImageSegmentation node, which only recognizes a fixed set of COCO
+# classes), so it works on arbitrary scanned objects.
+BACKGROUND_REMOVAL_MODEL = "isnet-general-use"
+
 LOG_TAIL_BYTES = 20_000
+
+_rembg_session = None
+
+
+def get_rembg_session():
+    global _rembg_session
+    if _rembg_session is None:
+        _rembg_session = new_session(BACKGROUND_REMOVAL_MODEL)
+    return _rembg_session
+
+
+def remove_backgrounds(input_dir: Path, log) -> None:
+    session = get_rembg_session()
+    for image_path in sorted(input_dir.iterdir()):
+        if image_path.suffix.lower() not in ALLOWED_IMAGE_EXTENSIONS:
+            continue
+        try:
+            cutout = remove(
+                image_path.read_bytes(), session=session, bgcolor=(0, 0, 0, 255)
+            )
+        except Exception as exc:
+            log.write(f"Background removal failed for {image_path.name}: {exc}\n")
+            continue
+
+        png_path = image_path.with_suffix(".png")
+        png_path.write_bytes(cutout)
+        if png_path != image_path:
+            image_path.unlink()
 
 
 class ConfigDefaultsPayload(BaseModel):
@@ -61,7 +95,6 @@ class ConfigPayload(BaseModel):
     port: int
     default_language: str
     defaults: ConfigDefaultsPayload
-    segmentation_model_path: str = ""
 
 
 def load_config() -> dict:
@@ -83,11 +116,6 @@ def load_config() -> dict:
         defaults["depthmap_downscale"] = FALLBACK_CONFIG["defaults"][
             "depthmap_downscale"
         ]
-
-    # Segmentation is not wired up to a pipeline that actually has an
-    # ImageSegmentation node (the default meshroom_batch pipeline doesn't),
-    # so any stored path here would abort every scan. Force it off.
-    config["segmentation_model_path"] = FALLBACK_CONFIG["segmentation_model_path"]
 
     return config
 
@@ -169,6 +197,9 @@ def run_meshroom(
 
     log_file = scan_dir / "meshroom.log"
     with log_file.open("w", encoding="utf-8") as log:
+        log.write("Removing backgrounds from input images...\n")
+        log.flush()
+        remove_backgrounds(input_dir, log)
         try:
             subprocess.run(cmd, check=True, stdout=log, stderr=log)
         except Exception as exc:
@@ -298,15 +329,6 @@ def update_settings(payload: ConfigPayload) -> dict:
         )
     if not payload.meshroom_path.strip():
         raise HTTPException(status_code=400, detail="Meshroom path must not be empty.")
-    if payload.segmentation_model_path.strip():
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Image segmentation is not supported yet: the default Meshroom "
-                "pipeline has no ImageSegmentation node, so setting this path "
-                "would abort every scan. Leave it empty."
-            ),
-        )
 
     new_config = {
         "meshroom_path": payload.meshroom_path.strip(),
@@ -317,7 +339,6 @@ def update_settings(payload: ConfigPayload) -> dict:
             "texture_side": payload.defaults.texture_side,
             "depthmap_downscale": payload.defaults.depthmap_downscale,
         },
-        "segmentation_model_path": "",
     }
 
     save_config(new_config)

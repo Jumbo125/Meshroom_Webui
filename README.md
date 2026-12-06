@@ -11,7 +11,7 @@ Meshroom itself must be installed on the processing PC
 ## Project Structure
 
 - `main.py` - FastAPI backend (serves the web UI, upload, processing trigger, status, download, log, settings)
-- `config.json` - Meshroom path, web server port, default language, default quality/texture/depth settings, optional segmentation model path
+- `config.json` - Meshroom path, web server port, default language, default quality/texture/depth settings
 - `static/index.html` - Drag-and-drop upload UI (Bootstrap, served by the backend) plus the settings and file-browser modals
 - `static/script.js` - File selection, upload, polling, download logic, log display, language switching, and the settings/file-browser modals
 - `static/lang.json` - UI translations (`de` / `en`)
@@ -19,6 +19,7 @@ Meshroom itself must be installed on the processing PC
 - `requirements.txt` - Python dependencies
 - `meshroom-webapi.service` - systemd unit template (Linux)
 - `install.sh` - Installs the backend as a systemd service (Linux)
+- `update.sh` - Updates dependencies in the existing venv and restarts the service (Linux)
 - `scans/` - Auto-created runtime folder for scan jobs (not web-accessible)
 
 ## How It Works
@@ -29,8 +30,9 @@ Meshroom itself must be installed on the processing PC
    - Frontend uploads all photos (+ settings) to `POST /scans`.
    - Backend creates a unique `scan_id`.
    - Photos are saved in `./scans/{scan_id}/input/`.
-   - Backend starts Meshroom in a background task:
-     - `meshroom_batch.exe --input .../input --output .../output --paramOverrides FeatureExtraction:describerPreset=<quality> Texturing:textureSide=<texture_side> DepthMap:downscale=<depthmap_downscale>`
+   - Backend starts a background task that:
+     - Removes the background from every uploaded image (see "Automatic Background Removal" below).
+     - Runs `meshroom_batch.exe --input .../input --output .../output --paramOverrides FeatureExtraction:describerPreset=<quality> Texturing:textureSide=<texture_side> DepthMap:downscale=<depthmap_downscale>`
 4. Frontend polls `GET /scans/{scan_id}/status` every 5 seconds, and also fetches `GET /scans/{scan_id}/log` to show the raw Meshroom output in a live-updating panel.
 5. When backend detects `texturedMesh.obj`, frontend triggers `GET /scans/{scan_id}/model`.
 
@@ -38,12 +40,19 @@ Meshroom runs purely as a CLI subprocess - there is no structured progress perce
 
 > The exact `--paramOverrides` node/parameter naming and the multi-value syntax can vary between Meshroom versions. Verify with `meshroom_batch.exe --help` on your installation if a setting doesn't seem to take effect.
 
+## Automatic Background Removal
+
+Before Meshroom runs, the backend removes the background from every uploaded image using [rembg](https://github.com/danielgatis/rembg) (`isnet-general-use` model) and replaces it with solid black. This runs automatically for every scan, no setting required.
+
+This replaces an earlier approach that tried to use AliceVision's own `ImageSegmentation` node (via `--paramOverrides`), which doesn't work with the default `meshroom_batch` pipeline (that node isn't part of it, so the override aborted every run) and would have needed a custom Meshroom pipeline graph to fix. `isnet-general-use` is also class-agnostic (works on arbitrary objects), unlike `ImageSegmentation`'s fixed set of COCO classes.
+
+The model is downloaded automatically by `rembg` on first use (cached locally afterwards). A failure on a single image (e.g. an unsupported format) is logged to `meshroom.log` and skipped - it does not abort the scan.
+
 ## Settings Dialog (⚙ in the UI)
 
 Clicking the gear icon opens a settings dialog that reads and writes `config.json` through the backend - no manual file editing or server restart needed for most fields:
 
 - **Meshroom path** - path to `meshroom_batch.exe` / `meshroom_batch`, with a "Browse..." button that lists the Meshroom PC's drives/folders (via `GET /api/browse`) so you can navigate to and pick the executable instead of typing the full path.
-- **Segmentation model** - currently disabled in the UI. The default `meshroom_batch` pipeline has no `ImageSegmentation` node, so a `--paramOverrides ImageSegmentation:modelPath=...` targeting it fails the whole run with `ValueError: No node with the type "ImageSegmentation" in the scene.`. Re-enabling this requires a custom Meshroom pipeline graph (`.mg`) that actually contains that node, selected via `meshroom_batch --pipeline <path>`, which isn't wired up yet.
 - **Server port** - stored in `config.json`, but only takes effect after restarting the backend.
 - **Default language** and **default quality/texture/depth** - same as before, just editable from the UI now in addition to `config.json`.
 
@@ -73,7 +82,7 @@ Saving calls `POST /api/settings`, which validates the values, rewrites `config.
   - Returns the full current `config.json` content (used by the settings dialog)
 
 - `POST /api/settings`
-  - Body: full config object (`meshroom_path`, `port`, `default_language`, `defaults`, `segmentation_model_path`)
+  - Body: full config object (`meshroom_path`, `port`, `default_language`, `defaults`)
   - Validates, writes `config.json`, and updates the running backend's config in memory
   - Returns the saved config, or `400` with a `detail` message if validation fails
 
@@ -104,8 +113,7 @@ Open `config.json` and set:
     "quality": "normal",
     "texture_side": "4096",
     "depthmap_downscale": "2"
-  },
-  "segmentation_model_path": ""
+  }
 }
 ```
 
@@ -113,7 +121,6 @@ Open `config.json` and set:
 - `port` - web server port
 - `default_language` - `de` or `en` (users can still switch in the UI; their choice is remembered)
 - `defaults` - preselected values for the quality/texture/depth dropdowns
-- `segmentation_model_path` - reserved, currently forced to `""` by the backend (see "Settings Dialog" above); has no effect
 
 No code changes needed for any of this - all of it can also be edited from the ⚙ settings dialog in the web UI once the backend is running.
 
