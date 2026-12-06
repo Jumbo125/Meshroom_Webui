@@ -1,0 +1,11 @@
+{
+  "meshroom_path": "C:\\Software\\Meshroom\\meshroom_batch.exe",
+  "port": 8000,
+  "default_language": "de",
+  "defaults": {
+    "quality": "normal",
+    "texture_side": "4096",
+    "depthmap_downscale": "2"
+  },
+  "segmentation_model_path": ""
+}

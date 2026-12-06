@@ -1,0 +1,142 @@
+{
+  "de": {
+    "pageTitle": "Meshroom Web Upload",
+    "heading": "Meshroom Web Upload",
+    "dropzoneText": "Fotos hier ablegen oder klicken zum Auswählen",
+    "photoCounter": "{count} Foto(s) ausgewählt",
+    "qualityLabel": "Scan-Qualität",
+    "qualityOptions": {
+      "low": "Schnell (niedrige Qualität)",
+      "medium": "Zügig (mittlere Qualität)",
+      "normal": "Normal (empfohlen)",
+      "high": "Hoch (langsamer)",
+      "ultra": "Sehr hoch (deutlich langsamer)"
+    },
+    "qualityHelp": "Höhere Qualität verbessert das Detailniveau, verlängert aber die Verarbeitungszeit auf dem Meshroom-PC deutlich.",
+    "textureLabel": "Textur-Auflösung",
+    "textureOptions": {
+      "1024": "1024 px (klein)",
+      "2048": "2048 px",
+      "4096": "4096 px (empfohlen)",
+      "8192": "8192 px (sehr groß)"
+    },
+    "textureHelp": "Höhere Auflösung = mehr Textur-Detail, aber größere Ausgabedatei und längere Rechenzeit.",
+    "depthLabel": "Tiefenkarten-Downscale",
+    "depthOptions": {
+      "1": "1 (volle Auflösung, langsam)",
+      "2": "2 (empfohlen)",
+      "4": "4 (schneller)",
+      "8": "8 (am schnellsten, grob)"
+    },
+    "depthHelp": "Höherer Wert verkleinert die Bilder vor der Tiefenberechnung: schneller, aber weniger Detail.",
+    "clearBtn": "Auswahl löschen",
+    "startBtn": "Start 3D-Prozess",
+    "spinnerLabel": "Verarbeitung läuft...",
+    "removeAria": "{name} entfernen",
+    "langButton": "EN",
+    "logHeading": "Meshroom-Ausgabe",
+    "settings": {
+      "tooltip": "Einstellungen",
+      "title": "Einstellungen",
+      "meshroomPathLabel": "Meshroom-Pfad (meshroom_batch.exe)",
+      "meshroomPathHelp": "Vollständiger Pfad zur meshroom_batch.exe (Windows) bzw. meshroom_batch (Linux) auf diesem PC.",
+      "segModelLabel": "Segmentierungs-Modell (optional)",
+      "segModelHelp": "Pfad zur Modelldatei für den ImageSegmentation-Node (automatische Objekt-/Personenmaskierung). Üblicher Dateiname: fcn_resnet50.onnx (ONNX-Format, ca. 135 MB), normalerweise unter <Meshroom-Ordner>\\aliceVision\\share\\aliceVision\\fcn_resnet50.onnx. Leer lassen, um stattdessen die Umgebungsvariable ALICEVISION_SEMANTIC_SEGMENTATION_MODEL auf dem Meshroom-PC zu verwenden bzw. den Node ohne Override laufen zu lassen.",
+      "portLabel": "Server-Port",
+      "portHelp": "Erfordert einen Neustart des Backends (python main.py neu starten), um wirksam zu werden.",
+      "langLabel": "Standardsprache",
+      "defaultsHeading": "Vorauswahl für neue Scans",
+      "cancelBtn": "Abbrechen",
+      "saveBtn": "Speichern",
+      "browseBtn": "Durchsuchen...",
+      "browseTitle": "Datei auswählen",
+      "browseUp": "⬆ Übergeordneter Ordner",
+      "browseDrives": "Laufwerke",
+      "loadError": "Einstellungen konnten nicht geladen werden.",
+      "saveError": "Speichern fehlgeschlagen.",
+      "saveSuccess": "Einstellungen gespeichert.",
+      "browseError": "Ordner konnte nicht geöffnet werden."
+    },
+    "status": {
+      "filesAdded": "{count} Foto(s) hinzugefügt.",
+      "selectionCleared": "Auswahl gelöscht.",
+      "selectFirst": "Bitte zuerst Fotos auswählen.",
+      "uploading": "Lade Fotos zum Server hoch...",
+      "processing": "Upload abgeschlossen. 3D-Modell wird berechnet...",
+      "uploadError": "Server nicht erreichbar oder Upload fehlgeschlagen. Backend und Netzwerk prüfen.",
+      "ready": "3D-Modell fertig. Download startet.",
+      "polling": "Verarbeitung läuft... das kann mehrere Minuten dauern.",
+      "pollingError": "Server beim Abfragen des Status nicht erreichbar."
+    }
+  },
+  "en": {
+    "pageTitle": "Meshroom Web Upload",
+    "heading": "Meshroom Web Upload",
+    "dropzoneText": "Drop photos here or click to select",
+    "photoCounter": "{count} photo(s) selected",
+    "qualityLabel": "Scan quality",
+    "qualityOptions": {
+      "low": "Fast (low quality)",
+      "medium": "Quick (medium quality)",
+      "normal": "Normal (recommended)",
+      "high": "High (slower)",
+      "ultra": "Very high (much slower)"
+    },
+    "qualityHelp": "Higher quality improves detail but significantly increases processing time on the Meshroom PC.",
+    "textureLabel": "Texture resolution",
+    "textureOptions": {
+      "1024": "1024 px (small)",
+      "2048": "2048 px",
+      "4096": "4096 px (recommended)",
+      "8192": "8192 px (very large)"
+    },
+    "textureHelp": "Higher resolution means more texture detail, but a larger output file and longer processing time.",
+    "depthLabel": "Depth map downscale",
+    "depthOptions": {
+      "1": "1 (full resolution, slow)",
+      "2": "2 (recommended)",
+      "4": "4 (faster)",
+      "8": "8 (fastest, coarse)"
+    },
+    "depthHelp": "A higher value shrinks the images before depth computation: faster, but less detail.",
+    "clearBtn": "Clear selection",
+    "startBtn": "Start 3D process",
+    "spinnerLabel": "Processing...",
+    "removeAria": "Remove {name}",
+    "langButton": "DE",
+    "logHeading": "Meshroom output",
+    "settings": {
+      "tooltip": "Settings",
+      "title": "Settings",
+      "meshroomPathLabel": "Meshroom path (meshroom_batch.exe)",
+      "meshroomPathHelp": "Full path to meshroom_batch.exe (Windows) or meshroom_batch (Linux) on this PC.",
+      "segModelLabel": "Segmentation model (optional)",
+      "segModelHelp": "Path to the model file used by the ImageSegmentation node (automatic object/person masking). Usual filename: fcn_resnet50.onnx (ONNX format, ~135 MB), normally found under <Meshroom folder>\\aliceVision\\share\\aliceVision\\fcn_resnet50.onnx. Leave empty to fall back to the ALICEVISION_SEMANTIC_SEGMENTATION_MODEL environment variable on the Meshroom PC, or to run the node without this override.",
+      "portLabel": "Server port",
+      "portHelp": "Requires restarting the backend (python main.py) to take effect.",
+      "langLabel": "Default language",
+      "defaultsHeading": "Defaults for new scans",
+      "cancelBtn": "Cancel",
+      "saveBtn": "Save",
+      "browseBtn": "Browse...",
+      "browseTitle": "Select a file",
+      "browseUp": "⬆ Parent folder",
+      "browseDrives": "Drives",
+      "loadError": "Could not load settings.",
+      "saveError": "Save failed.",
+      "saveSuccess": "Settings saved.",
+      "browseError": "Could not open folder."
+    },
+    "status": {
+      "filesAdded": "{count} photo(s) added.",
+      "selectionCleared": "Selection cleared.",
+      "selectFirst": "Please select photos first.",
+      "uploading": "Uploading photos to server...",
+      "processing": "Upload complete. Processing 3D model...",
+      "uploadError": "Server unreachable or upload failed. Check backend and network.",
+      "ready": "3D model ready. Download starting.",
+      "polling": "Processing... this can take several minutes.",
+      "pollingError": "Server unreachable while polling status."
+    }
+  }
+}

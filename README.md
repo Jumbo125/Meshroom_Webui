@@ -1,0 +1,187 @@
+# 3D Scan Web Upload (Headless Meshroom over the network)
+
+This project is a web UI for driving a **headless Meshroom installation** over the local network. You take photos with any camera (phone, DSLR, etc.), drop the files into the browser, and a FastAPI backend on the Meshroom machine runs the photogrammetry pipeline for you.
+
+Meshroom itself must be installed on the processing PC
+(https://alicevision.org/#meshroom - download and extract).
+
+- Any device on the network opens the web page and uploads a set of photos.
+- The Meshroom PC runs a FastAPI backend that saves the photos and calls the Meshroom CLI to generate a 3D model.
+
+## Project Structure
+
+- `main.py` - FastAPI backend (serves the web UI, upload, processing trigger, status, download, log, settings)
+- `config.json` - Meshroom path, web server port, default language, default quality/texture/depth settings, optional segmentation model path
+- `static/index.html` - Drag-and-drop upload UI (Bootstrap, served by the backend) plus the settings and file-browser modals
+- `static/script.js` - File selection, upload, polling, download logic, log display, language switching, and the settings/file-browser modals
+- `static/lang.json` - UI translations (`de` / `en`)
+- `static/vendor/bootstrap/` - Bootstrap 5 (CSS + JS bundle, needed for the modals), bundled locally (no CDN dependency)
+- `requirements.txt` - Python dependencies
+- `meshroom-webapi.service` - systemd unit template (Linux)
+- `install.sh` - Installs the backend as a systemd service (Linux)
+- `scans/` - Auto-created runtime folder for scan jobs (not web-accessible)
+
+## How It Works
+
+1. User opens the web UI directly from the Meshroom PC's backend (see "Where to open the UI" below).
+2. User drags photos onto the dropzone (or clicks it to pick files) and picks quality, texture resolution, and depth map downscale.
+3. User clicks **Start 3D Process**:
+   - Frontend uploads all photos (+ settings) to `POST /scans`.
+   - Backend creates a unique `scan_id`.
+   - Photos are saved in `./scans/{scan_id}/input/`.
+   - Backend starts Meshroom in a background task:
+     - `meshroom_batch.exe --input .../input --output .../output --paramOverrides FeatureExtraction:describerPreset=<quality> Texturing:textureSide=<texture_side> DepthMap:downscale=<depthmap_downscale> [ImageSegmentation:modelPath=<segmentation_model_path>]`
+     - The `ImageSegmentation:modelPath=...` override is only added if `segmentation_model_path` is set (via `config.json` or the settings dialog, see below). Leave it empty to run the pipeline exactly as before, or to let AliceVision fall back to the `ALICEVISION_SEMANTIC_SEGMENTATION_MODEL` environment variable on the Meshroom PC.
+4. Frontend polls `GET /scans/{scan_id}/status` every 5 seconds, and also fetches `GET /scans/{scan_id}/log` to show the raw Meshroom output in a live-updating panel.
+5. When backend detects `texturedMesh.obj`, frontend triggers `GET /scans/{scan_id}/model`.
+
+Meshroom runs purely as a CLI subprocess - there is no structured progress percentage, only raw log text (shown live in the UI) plus "still running" vs. "`texturedMesh.obj` exists".
+
+> The exact `--paramOverrides` node/parameter naming and the multi-value syntax can vary between Meshroom versions. Verify with `meshroom_batch.exe --help` on your installation if a setting doesn't seem to take effect.
+
+## Settings Dialog (⚙ in the UI)
+
+Clicking the gear icon opens a settings dialog that reads and writes `config.json` through the backend - no manual file editing or server restart needed for most fields:
+
+- **Meshroom path** - path to `meshroom_batch.exe` / `meshroom_batch`, with a "Browse..." button that lists the Meshroom PC's drives/folders (via `GET /api/browse`) so you can navigate to and pick the executable instead of typing the full path.
+- **Segmentation model (optional)** - path to the model file used by the `ImageSegmentation` AliceVision node (automatic object/person masking), also pickable via "Browse...". Usual filename: `fcn_resnet50.onnx` (ONNX format, ~135 MB), normally shipped at `<Meshroom folder>\aliceVision\share\aliceVision\fcn_resnet50.onnx`. Leave empty if your pipeline doesn't use that node or you rely on the `ALICEVISION_SEMANTIC_SEGMENTATION_MODEL` environment variable instead.
+- **Server port** - stored in `config.json`, but only takes effect after restarting the backend.
+- **Default language** and **default quality/texture/depth** - same as before, just editable from the UI now in addition to `config.json`.
+
+Saving calls `POST /api/settings`, which validates the values, rewrites `config.json`, and updates the running backend's in-memory config immediately (except the port).
+
+> The file browser lists the full filesystem of the Meshroom PC with no authentication, same as the rest of this app (upload/download/log also have none) - keep this backend on a trusted local network only.
+
+## Backend Endpoints
+
+- `GET /` - the web UI (served from `static/`)
+- `GET /config` - default language and default quality/texture/depth settings (for the frontend)
+- `POST /scans`
+  - Form fields: `images` (multiple image files), `quality` (`low`/`medium`/`normal`/`high`/`ultra`), `texture_side` (`1024`/`2048`/`4096`/`8192`), `depthmap_downscale` (`1`/`2`/`4`/`8`) - all optional, defaulting to `config.json`
+  - Returns: `{ "scan_id": "..." }`
+
+- `GET /scans/{scan_id}/status`
+  - Returns whether OBJ is ready
+  - Example: `{ "ready": true, "status": "completed" }`
+
+- `GET /scans/{scan_id}/log`
+  - Returns the tail of `meshroom.log` for that scan: `{ "log": "..." }`
+
+- `GET /scans/{scan_id}/model`
+  - Downloads generated `texturedMesh.obj`
+
+- `GET /api/settings`
+  - Returns the full current `config.json` content (used by the settings dialog)
+
+- `POST /api/settings`
+  - Body: full config object (`meshroom_path`, `port`, `default_language`, `defaults`, `segmentation_model_path`)
+  - Validates, writes `config.json`, and updates the running backend's config in memory
+  - Returns the saved config, or `400` with a `detail` message if validation fails
+
+- `GET /api/browse?path=<path>`
+  - Lists folders/files under `path` (or drives/`/` if `path` is omitted) for the settings dialog's "Browse..." buttons
+  - Returns `{ "path": "...", "parent": "..." | null, "entries": [{ "name": "...", "path": "...", "is_dir": true|false }] }`
+
+## Setup
+
+## 1) Install Python packages
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+On Linux, `install.sh` does this (in a virtual environment) plus sets up a systemd service - see "Running as a Linux service" below.
+
+## 2) Configure `config.json`
+
+Open `config.json` and set:
+
+```json
+{
+  "meshroom_path": "C:\\Software\\Meshroom\\meshroom_batch.exe",
+  "port": 8000,
+  "default_language": "de",
+  "defaults": {
+    "quality": "normal",
+    "texture_side": "4096",
+    "depthmap_downscale": "2"
+  },
+  "segmentation_model_path": ""
+}
+```
+
+- `meshroom_path` - path to `meshroom_batch.exe` (Windows) or `meshroom_batch` (Linux, no extension)
+- `port` - web server port
+- `default_language` - `de` or `en` (users can still switch in the UI; their choice is remembered)
+- `defaults` - preselected values for the quality/texture/depth dropdowns
+- `segmentation_model_path` - optional path to a model file for the `ImageSegmentation` AliceVision node; leave as `""` to skip this override entirely
+
+No code changes needed for any of this - all of it can also be edited from the ⚙ settings dialog in the web UI once the backend is running.
+
+## 3) Start backend on the Meshroom PC
+
+```bash
+python main.py
+```
+
+Server runs on:
+
+- `http://0.0.0.0:<port>` (all interfaces, port from `config.json`)
+
+## 4) Where to open the UI
+
+The backend now serves the web UI itself - there is no separate frontend to configure or host. From **any device on the same network** as the Meshroom PC, open:
+
+```
+http://<meshroom-pc-ip>:<port>/
+```
+
+Example: `http://192.168.1.10:8000/` (find the Meshroom PC's IP with `ipconfig` / `ip addr`). No manual IP configuration in the frontend code is needed anymore - the page talks back to whichever host served it.
+
+## Running as a Linux service
+
+If the Meshroom PC runs headless and unattended, `install.sh` sets the backend up as a `systemd` service (auto-start on boot, auto-restart on crash):
+
+```bash
+sudo ./install.sh
+```
+
+This creates a Python virtual environment in `venv/`, installs dependencies, and installs/enables `meshroom-webapi.service` (generated from the `meshroom-webapi.service` template using the current directory and user). It also opens the configured port in `ufw` if `ufw` is active.
+
+Useful commands afterwards:
+
+```bash
+systemctl status meshroom-webapi.service
+journalctl -u meshroom-webapi.service -f
+sudo systemctl restart meshroom-webapi.service
+```
+
+`install.sh` does **not** install Meshroom itself - download the Linux build from https://alicevision.org/#meshroom separately and point `meshroom_path` in `config.json` at it, then restart the service.
+
+## Runtime Folders
+
+Each scan creates a unique job folder:
+
+- Input photos: `scans/{scan_id}/input/`
+- Output files: `scans/{scan_id}/output/`
+- Meshroom log: `scans/{scan_id}/meshroom.log`
+
+## Error Handling Included
+
+- **Server Unreachable** during upload or status polling
+- Empty upload validation on backend
+- Unsupported file type / too many files / file too large validation on backend
+- Missing OBJ returns 404 on download endpoint
+
+## Notes
+
+- Keep the uploading device and the Meshroom PC on the same local network.
+- Meshroom processing can take several minutes depending on photo count and hardware.
+- For better 3D reconstruction:
+  - use many overlapping photos
+  - maintain consistent lighting
+  - avoid motion blur
+
+## License
+
+Licensed under the GNU Affero General Public License v3.0 (AGPLv3). See [LICENSE](LICENSE) for the full text.

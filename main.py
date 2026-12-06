@@ -1,0 +1,388 @@
+import json
+import os
+import shutil
+import string
+import subprocess
+import uuid
+from pathlib import Path
+
+import uvicorn
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+SCANS_DIR = Path("./scans")
+STATIC_DIR = Path(__file__).parent / "static"
+CONFIG_PATH = Path(__file__).parent / "config.json"
+
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".heic"}
+MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB per image
+MAX_FILES_PER_UPLOAD = 300
+UPLOAD_CHUNK_SIZE = 1024 * 1024  # 1 MB
+
+# --- Meshroom / AliceVision CLI parameters exposed in the UI ---------------
+# These node/parameter names and the --paramOverrides syntax (one token per
+# "Node:param=value" override, repeated after a single --paramOverrides flag)
+# are best-effort based on common AliceVision conventions. They are NOT
+# verified against a real Meshroom installation. Run
+# `meshroom_batch.exe --help` on your Meshroom PC and adjust the node names
+# below (and the override syntax in run_meshroom()) if processing fails or
+# a setting has no visible effect.
+ALLOWED_QUALITY_PRESETS = {"low", "medium", "normal", "high", "ultra"}
+ALLOWED_TEXTURE_SIDES = {"1024", "2048", "4096", "8192"}
+ALLOWED_DEPTHMAP_DOWNSCALES = {"1", "2", "4", "8"}
+ALLOWED_LANGUAGES = {"de", "en"}
+
+FALLBACK_CONFIG = {
+    "meshroom_path": r"C:\Software\Meshroom\meshroom_batch.exe",
+    "port": 8000,
+    "default_language": "de",
+    "defaults": {
+        "quality": "normal",
+        "texture_side": "4096",
+        "depthmap_downscale": "2",
+    },
+    "segmentation_model_path": "",
+}
+
+LOG_TAIL_BYTES = 20_000
+
+
+class ConfigDefaultsPayload(BaseModel):
+    quality: str
+    texture_side: str
+    depthmap_downscale: str
+
+
+class ConfigPayload(BaseModel):
+    meshroom_path: str
+    port: int
+    default_language: str
+    defaults: ConfigDefaultsPayload
+    segmentation_model_path: str = ""
+
+
+def load_config() -> dict:
+    config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+
+    port = config.get("port")
+    if not isinstance(port, int) or not (1 <= port <= 65535):
+        config["port"] = FALLBACK_CONFIG["port"]
+
+    if config.get("default_language") not in ALLOWED_LANGUAGES:
+        config["default_language"] = FALLBACK_CONFIG["default_language"]
+
+    defaults = config.setdefault("defaults", {})
+    if defaults.get("quality") not in ALLOWED_QUALITY_PRESETS:
+        defaults["quality"] = FALLBACK_CONFIG["defaults"]["quality"]
+    if defaults.get("texture_side") not in ALLOWED_TEXTURE_SIDES:
+        defaults["texture_side"] = FALLBACK_CONFIG["defaults"]["texture_side"]
+    if defaults.get("depthmap_downscale") not in ALLOWED_DEPTHMAP_DOWNSCALES:
+        defaults["depthmap_downscale"] = FALLBACK_CONFIG["defaults"][
+            "depthmap_downscale"
+        ]
+
+    if not isinstance(config.get("segmentation_model_path"), str):
+        config["segmentation_model_path"] = FALLBACK_CONFIG["segmentation_model_path"]
+
+    return config
+
+
+def save_config(new_config: dict) -> None:
+    tmp_path = CONFIG_PATH.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(new_config, indent=2), encoding="utf-8")
+    tmp_path.replace(CONFIG_PATH)
+    CONFIG.clear()
+    CONFIG.update(new_config)
+
+
+CONFIG = load_config()
+
+app = FastAPI(title="Meshroom Web Upload Backend")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
+
+
+def resolve_scan_dir(scan_id: str) -> Path:
+    try:
+        uuid.UUID(scan_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid scan id.")
+
+    scan_dir = (SCANS_DIR / scan_id).resolve()
+    scans_root = SCANS_DIR.resolve()
+    if not scan_dir.is_relative_to(scans_root):
+        raise HTTPException(status_code=400, detail="Invalid scan id.")
+
+    return scan_dir
+
+
+def ensure_base_dirs() -> None:
+    SCANS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def find_textured_obj(output_dir: Path) -> Path | None:
+    if not output_dir.exists():
+        return None
+
+    direct_match = output_dir / "texturedMesh.obj"
+    if direct_match.exists():
+        return direct_match
+
+    matches = list(output_dir.rglob("texturedMesh.obj"))
+    return matches[0] if matches else None
+
+
+def run_meshroom(
+    scan_id: str, quality: str, texture_side: str, depthmap_downscale: str
+) -> None:
+    scan_dir = SCANS_DIR / scan_id
+    input_dir = scan_dir / "input"
+    output_dir = scan_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    param_overrides = [
+        f"FeatureExtraction:describerPreset={quality}",
+        f"Texturing:textureSide={texture_side}",
+        f"DepthMap:downscale={depthmap_downscale}",
+    ]
+
+    segmentation_model_path = CONFIG.get("segmentation_model_path", "").strip()
+    if segmentation_model_path:
+        param_overrides.append(f"ImageSegmentation:modelPath={segmentation_model_path}")
+
+    cmd = [
+        CONFIG["meshroom_path"],
+        "--input",
+        str(input_dir),
+        "--output",
+        str(output_dir),
+        "--paramOverrides",
+        *param_overrides,
+    ]
+
+    log_file = scan_dir / "meshroom.log"
+    with log_file.open("w", encoding="utf-8") as log:
+        try:
+            subprocess.run(cmd, check=True, stdout=log, stderr=log)
+        except Exception as exc:
+            log.write(f"\nMeshroom process failed: {exc}\n")
+
+
+def list_drives() -> list[dict]:
+    if os.name == "nt":
+        drives = []
+        for letter in string.ascii_uppercase:
+            drive = f"{letter}:\\"
+            if os.path.exists(drive):
+                drives.append({"name": drive, "path": drive, "is_dir": True})
+        return drives
+    return [{"name": "/", "path": "/", "is_dir": True}]
+
+
+def read_log_tail(scan_dir: Path) -> str:
+    log_path = scan_dir / "meshroom.log"
+    if not log_path.exists():
+        return ""
+
+    data = log_path.read_bytes()
+    return data[-LOG_TAIL_BYTES:].decode("utf-8", errors="replace")
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    ensure_base_dirs()
+
+
+@app.post("/scans")
+async def create_scan(
+    background_tasks: BackgroundTasks,
+    images: list[UploadFile] = File(...),
+    quality: str = Form(CONFIG["defaults"]["quality"]),
+    texture_side: str = Form(CONFIG["defaults"]["texture_side"]),
+    depthmap_downscale: str = Form(CONFIG["defaults"]["depthmap_downscale"]),
+) -> dict[str, str]:
+    if not images:
+        raise HTTPException(status_code=400, detail="No images uploaded.")
+
+    if len(images) > MAX_FILES_PER_UPLOAD:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Too many images (max {MAX_FILES_PER_UPLOAD}).",
+        )
+
+    if quality not in ALLOWED_QUALITY_PRESETS:
+        raise HTTPException(status_code=400, detail=f"Invalid quality preset: {quality}")
+
+    if texture_side not in ALLOWED_TEXTURE_SIDES:
+        raise HTTPException(
+            status_code=400, detail=f"Invalid texture side: {texture_side}"
+        )
+
+    if depthmap_downscale not in ALLOWED_DEPTHMAP_DOWNSCALES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid depth map downscale: {depthmap_downscale}",
+        )
+
+    for image in images:
+        ext = Path(image.filename or "").suffix.lower()
+        if ext and ext not in ALLOWED_IMAGE_EXTENSIONS:
+            raise HTTPException(
+                status_code=400, detail=f"Unsupported file type: {ext}"
+            )
+
+    scan_id = str(uuid.uuid4())
+    scan_dir = SCANS_DIR / scan_id
+    input_dir = scan_dir / "input"
+    output_dir = scan_dir / "output"
+    input_dir.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        for index, image in enumerate(images):
+            ext = Path(image.filename or "").suffix.lower() or ".jpg"
+            target = input_dir / f"image_{index:04d}{ext}"
+            written = 0
+            with target.open("wb") as buffer:
+                while chunk := await image.read(UPLOAD_CHUNK_SIZE):
+                    written += len(chunk)
+                    if written > MAX_FILE_SIZE:
+                        raise HTTPException(
+                            status_code=413,
+                            detail="Image exceeds maximum allowed size.",
+                        )
+                    buffer.write(chunk)
+    except HTTPException:
+        shutil.rmtree(scan_dir, ignore_errors=True)
+        raise
+
+    background_tasks.add_task(
+        run_meshroom, scan_id, quality, texture_side, depthmap_downscale
+    )
+    return {"scan_id": scan_id}
+
+
+@app.get("/config")
+def get_config() -> dict:
+    return {
+        "default_language": CONFIG["default_language"],
+        "defaults": CONFIG["defaults"],
+    }
+
+
+@app.get("/api/settings")
+def get_settings() -> dict:
+    return CONFIG
+
+
+@app.post("/api/settings")
+def update_settings(payload: ConfigPayload) -> dict:
+    if not (1 <= payload.port <= 65535):
+        raise HTTPException(status_code=400, detail="Invalid port.")
+    if payload.default_language not in ALLOWED_LANGUAGES:
+        raise HTTPException(status_code=400, detail="Invalid language.")
+    if payload.defaults.quality not in ALLOWED_QUALITY_PRESETS:
+        raise HTTPException(status_code=400, detail="Invalid quality preset.")
+    if payload.defaults.texture_side not in ALLOWED_TEXTURE_SIDES:
+        raise HTTPException(status_code=400, detail="Invalid texture side.")
+    if payload.defaults.depthmap_downscale not in ALLOWED_DEPTHMAP_DOWNSCALES:
+        raise HTTPException(
+            status_code=400, detail="Invalid depth map downscale."
+        )
+    if not payload.meshroom_path.strip():
+        raise HTTPException(status_code=400, detail="Meshroom path must not be empty.")
+
+    new_config = {
+        "meshroom_path": payload.meshroom_path.strip(),
+        "port": payload.port,
+        "default_language": payload.default_language,
+        "defaults": {
+            "quality": payload.defaults.quality,
+            "texture_side": payload.defaults.texture_side,
+            "depthmap_downscale": payload.defaults.depthmap_downscale,
+        },
+        "segmentation_model_path": payload.segmentation_model_path.strip(),
+    }
+
+    save_config(new_config)
+    return CONFIG
+
+
+@app.get("/api/browse")
+def browse(path: str | None = None) -> dict:
+    if not path:
+        return {"path": "", "parent": None, "entries": list_drives()}
+
+    target = Path(path)
+    if target.is_file():
+        target = target.parent
+
+    if not target.exists() or not target.is_dir():
+        raise HTTPException(
+            status_code=400, detail="Path does not exist or is not a folder."
+        )
+
+    try:
+        children = sorted(
+            target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())
+        )
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Permission denied.")
+
+    entries = []
+    for entry in children:
+        try:
+            is_dir = entry.is_dir()
+        except OSError:
+            continue
+        entries.append({"name": entry.name, "path": str(entry), "is_dir": is_dir})
+
+    parent = str(target.parent) if target.parent != target else None
+    return {"path": str(target), "parent": parent, "entries": entries}
+
+
+@app.get("/scans/{scan_id}/status")
+def get_scan_status(scan_id: str) -> dict[str, str | bool]:
+    output_dir = resolve_scan_dir(scan_id) / "output"
+    obj_path = find_textured_obj(output_dir)
+    ready = obj_path is not None
+    return {
+        "ready": ready,
+        "status": "completed" if ready else "processing",
+    }
+
+
+@app.get("/scans/{scan_id}/log")
+def get_scan_log(scan_id: str) -> dict[str, str]:
+    scan_dir = resolve_scan_dir(scan_id)
+    return {"log": read_log_tail(scan_dir)}
+
+
+@app.get("/scans/{scan_id}/model")
+def download_scan_model(scan_id: str) -> FileResponse:
+    output_dir = resolve_scan_dir(scan_id) / "output"
+    obj_path = find_textured_obj(output_dir)
+    if obj_path is None:
+        raise HTTPException(status_code=404, detail="Model is not ready yet.")
+
+    return FileResponse(
+        path=obj_path,
+        filename="texturedMesh.obj",
+        media_type="model/obj",
+    )
+
+
+app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+
+
+if __name__ == "__main__":
+    uvicorn.run("main:app", host="0.0.0.0", port=CONFIG["port"], reload=False)
