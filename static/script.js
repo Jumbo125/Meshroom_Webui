@@ -340,7 +340,11 @@ async function pollScanStatus(scanId) {
       pollingHandle = null;
       setBusy(false);
       hideProgress();
-      showStatus("status.failed", {}, true);
+      showStatus(
+        "status.failed",
+        { message: data.error_message || t("status.failedGeneric") },
+        true
+      );
       return;
     }
 
