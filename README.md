@@ -30,8 +30,7 @@ Meshroom itself must be installed on the processing PC
    - Backend creates a unique `scan_id`.
    - Photos are saved in `./scans/{scan_id}/input/`.
    - Backend starts Meshroom in a background task:
-     - `meshroom_batch.exe --input .../input --output .../output --paramOverrides FeatureExtraction:describerPreset=<quality> Texturing:textureSide=<texture_side> DepthMap:downscale=<depthmap_downscale> [ImageSegmentation:modelPath=<segmentation_model_path>]`
-     - The `ImageSegmentation:modelPath=...` override is only added if `segmentation_model_path` is set (via `config.json` or the settings dialog, see below). Leave it empty to run the pipeline exactly as before, or to let AliceVision fall back to the `ALICEVISION_SEMANTIC_SEGMENTATION_MODEL` environment variable on the Meshroom PC.
+     - `meshroom_batch.exe --input .../input --output .../output --paramOverrides FeatureExtraction:describerPreset=<quality> Texturing:textureSide=<texture_side> DepthMap:downscale=<depthmap_downscale>`
 4. Frontend polls `GET /scans/{scan_id}/status` every 5 seconds, and also fetches `GET /scans/{scan_id}/log` to show the raw Meshroom output in a live-updating panel.
 5. When backend detects `texturedMesh.obj`, frontend triggers `GET /scans/{scan_id}/model`.
 
@@ -44,7 +43,7 @@ Meshroom runs purely as a CLI subprocess - there is no structured progress perce
 Clicking the gear icon opens a settings dialog that reads and writes `config.json` through the backend - no manual file editing or server restart needed for most fields:
 
 - **Meshroom path** - path to `meshroom_batch.exe` / `meshroom_batch`, with a "Browse..." button that lists the Meshroom PC's drives/folders (via `GET /api/browse`) so you can navigate to and pick the executable instead of typing the full path.
-- **Segmentation model (optional)** - path to the model file used by the `ImageSegmentation` AliceVision node (automatic object/person masking), also pickable via "Browse...". Usual filename: `fcn_resnet50.onnx` (ONNX format, ~135 MB), normally shipped at `<Meshroom folder>\aliceVision\share\aliceVision\fcn_resnet50.onnx`. Leave empty if your pipeline doesn't use that node or you rely on the `ALICEVISION_SEMANTIC_SEGMENTATION_MODEL` environment variable instead.
+- **Segmentation model** - currently disabled in the UI. The default `meshroom_batch` pipeline has no `ImageSegmentation` node, so a `--paramOverrides ImageSegmentation:modelPath=...` targeting it fails the whole run with `ValueError: No node with the type "ImageSegmentation" in the scene.`. Re-enabling this requires a custom Meshroom pipeline graph (`.mg`) that actually contains that node, selected via `meshroom_batch --pipeline <path>`, which isn't wired up yet.
 - **Server port** - stored in `config.json`, but only takes effect after restarting the backend.
 - **Default language** and **default quality/texture/depth** - same as before, just editable from the UI now in addition to `config.json`.
 
@@ -114,7 +113,7 @@ Open `config.json` and set:
 - `port` - web server port
 - `default_language` - `de` or `en` (users can still switch in the UI; their choice is remembered)
 - `defaults` - preselected values for the quality/texture/depth dropdowns
-- `segmentation_model_path` - optional path to a model file for the `ImageSegmentation` AliceVision node; leave as `""` to skip this override entirely
+- `segmentation_model_path` - reserved, currently forced to `""` by the backend (see "Settings Dialog" above); has no effect
 
 No code changes needed for any of this - all of it can also be edited from the ⚙ settings dialog in the web UI once the backend is running.
 

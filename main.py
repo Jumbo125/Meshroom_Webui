@@ -84,8 +84,10 @@ def load_config() -> dict:
             "depthmap_downscale"
         ]
 
-    if not isinstance(config.get("segmentation_model_path"), str):
-        config["segmentation_model_path"] = FALLBACK_CONFIG["segmentation_model_path"]
+    # Segmentation is not wired up to a pipeline that actually has an
+    # ImageSegmentation node (the default meshroom_batch pipeline doesn't),
+    # so any stored path here would abort every scan. Force it off.
+    config["segmentation_model_path"] = FALLBACK_CONFIG["segmentation_model_path"]
 
     return config
 
@@ -154,10 +156,6 @@ def run_meshroom(
         f"Texturing:textureSide={texture_side}",
         f"DepthMap:downscale={depthmap_downscale}",
     ]
-
-    segmentation_model_path = CONFIG.get("segmentation_model_path", "").strip()
-    if segmentation_model_path:
-        param_overrides.append(f"ImageSegmentation:modelPath={segmentation_model_path}")
 
     cmd = [
         CONFIG["meshroom_path"],
@@ -300,6 +298,15 @@ def update_settings(payload: ConfigPayload) -> dict:
         )
     if not payload.meshroom_path.strip():
         raise HTTPException(status_code=400, detail="Meshroom path must not be empty.")
+    if payload.segmentation_model_path.strip():
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Image segmentation is not supported yet: the default Meshroom "
+                "pipeline has no ImageSegmentation node, so setting this path "
+                "would abort every scan. Leave it empty."
+            ),
+        )
 
     new_config = {
         "meshroom_path": payload.meshroom_path.strip(),
@@ -310,7 +317,7 @@ def update_settings(payload: ConfigPayload) -> dict:
             "texture_side": payload.defaults.texture_side,
             "depthmap_downscale": payload.defaults.depthmap_downscale,
         },
-        "segmentation_model_path": payload.segmentation_model_path.strip(),
+        "segmentation_model_path": "",
     }
 
     save_config(new_config)

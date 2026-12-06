@@ -208,21 +208,27 @@
                 >Segmentierungs-Modell (optional)</label
               >
               <div class="input-group">
-                <input type="text" class="form-control" id="settingSegModelPath" />
+                <input
+                  type="text"
+                  class="form-control"
+                  id="settingSegModelPath"
+                  disabled
+                />
                 <button
                   type="button"
                   class="btn btn-outline-secondary browse-btn"
                   data-browse-target="settingSegModelPath"
                   data-i18n="settings.browseBtn"
+                  disabled
                 >
                   Durchsuchen...
                 </button>
               </div>
               <div class="form-text" data-i18n="settings.segModelHelp">
-                Pfad zur Modelldatei für den ImageSegmentation-Node (automatische
-                Objekt-/Personenmaskierung). Leer lassen, um stattdessen die
-                Umgebungsvariable ALICEVISION_SEMANTIC_SEGMENTATION_MODEL auf dem
-                Meshroom-PC zu verwenden bzw. den Node ohne Override laufen zu lassen.
+                Vorübergehend deaktiviert: Die Standard-Meshroom-Pipeline enthält
+                keinen ImageSegmentation-Node, daher würde dieser Pfad jeden Scan
+                abbrechen. Wird aktiviert, sobald eine passende Pipeline
+                hinterlegt ist.
               </div>
             </div>
 
