@@ -11,7 +11,7 @@ Meshroom itself must be installed on the processing PC
 ## Project Structure
 
 - `main.py` - FastAPI backend (serves the web UI, upload, processing trigger, status, download, log, settings)
-- `config.json` - Meshroom path, web server port, default language, default quality/texture/depth settings
+- `config.json` - Meshroom path, web server port, default language, default quality/texture/depth settings. Not tracked in git (machine-specific) - auto-created with defaults on first start
 - `static/index.html` - Drag-and-drop upload UI (Bootstrap, served by the backend) plus the settings and file-browser modals
 - `static/script.js` - File selection, upload, polling, download logic, log display, language switching, and the settings/file-browser modals
 - `static/lang.json` - UI translations (`de` / `en`)
@@ -50,13 +50,20 @@ The model is downloaded automatically by `rembg` on first use (cached locally af
 
 ## Progress Display
 
-Since neither the background removal step nor Meshroom itself report an overall percentage, the UI shows progress in two stages instead, driven by `GET /scans/{scan_id}/status`:
+`meshroom_batch` doesn't report a single overall percentage, but its log output does name every step as it runs it, e.g.:
+
+```
+Nodes to execute:  ['CameraInit_1', 'FeatureExtraction_1', 'ImageMatching_1', ...]
+[9/18] SfMTransform
+```
+
+The backend parses these two line formats directly from the live `meshroom_batch` output (see `parse_node_list`/`parse_step_line` in `main.py`), so the step list and the `i/N` counter are exact - not a guess - and automatically match whatever quality preset or Meshroom version produced that output. `GET /scans/{scan_id}/status` exposes this as `meshroom_step`, `meshroom_step_index`, `meshroom_step_total`, and `meshroom_steps`.
+
+The UI shows progress in two stages:
 
 1. **Removing background** - a determinate `<progress>` bar with an `x / y images` counter, backed by an exact count the backend controls itself.
-2. **Running Meshroom** - an indeterminate, animated progress bar plus a step list (`CameraInit → FeatureExtraction → ... → Texturing`) with the current step highlighted. The backend detects the current step by matching known AliceVision node names against the live `meshroom_batch` log output as it streams in.
+2. **Running Meshroom** - a determinate progress bar (`step_index / step_total`) plus a step list (e.g. `CameraInit → FeatureExtraction → ... → Texturing`) with the current step highlighted and completed ones marked.
 3. If `meshroom_batch` exits with a non-zero code, the status becomes `failed` and the UI shows an error instead of polling forever.
-
-> The node-name list used for step detection (`MESHROOM_PIPELINE_STEPS` in `main.py`) is a best-effort guess at the default "photogrammetry" pipeline's node order and isn't verified against every Meshroom version. If the step indicator never advances past a certain point, check `meshroom.log` for the actual node names being logged and adjust the list.
 
 ## Settings Dialog (⚙ in the UI)
 
@@ -81,8 +88,8 @@ Saving calls `POST /api/settings`, which validates the values, rewrites `config.
 - `GET /scans/{scan_id}/status`
   - Returns whether the OBJ is ready, plus progress details (see "Progress Display" above)
   - `status` is one of `removing_background`, `running_meshroom`, `completed`, `failed`
-  - Example while running: `{ "ready": false, "status": "running_meshroom", "background_removal": { "current": 12, "total": 12 }, "meshroom_step": "DepthMap", "meshroom_steps": ["CameraInit", "FeatureExtraction", "...", "Texturing"] }`
-  - Example when done: `{ "ready": true, "status": "completed", "background_removal": { "current": 12, "total": 12 }, "meshroom_step": "Texturing", "meshroom_steps": [...] }`
+  - Example while running: `{ "ready": false, "status": "running_meshroom", "background_removal": { "current": 12, "total": 12 }, "meshroom_step": "DepthMap", "meshroom_step_index": 13, "meshroom_step_total": 18, "meshroom_steps": ["CameraInit", "FeatureExtraction", "...", "Texturing"] }`
+  - Example when done: `{ "ready": true, "status": "completed", "background_removal": { "current": 12, "total": 12 }, "meshroom_step": "Texturing", "meshroom_step_index": 17, "meshroom_step_total": 18, "meshroom_steps": [...] }`
 
 - `GET /scans/{scan_id}/log`
   - Returns the tail of `meshroom.log` for that scan: `{ "log": "..." }`
@@ -114,7 +121,7 @@ On Linux, `install.sh` does this (in a virtual environment) plus sets up a syste
 
 ## 2) Configure `config.json`
 
-Open `config.json` and set:
+`config.json` is **not** tracked in git (machine-specific settings like `meshroom_path` and `port` would otherwise conflict on every `git pull`). The backend creates it automatically on first start with these defaults if it doesn't exist yet - open it afterwards and set:
 
 ```json
 {

@@ -21,6 +21,8 @@ const bgProgressBlock = document.getElementById("bgProgressBlock");
 const bgProgressBar = document.getElementById("bgProgressBar");
 const bgProgressCount = document.getElementById("bgProgressCount");
 const meshroomProgressBlock = document.getElementById("meshroomProgressBlock");
+const meshroomProgressBar = document.getElementById("meshroomProgressBar");
+const meshroomProgressCount = document.getElementById("meshroomProgressCount");
 const meshroomSteps = document.getElementById("meshroomSteps");
 
 const settingsModalEl = document.getElementById("settingsModal");
@@ -264,6 +266,8 @@ function hideProgress() {
   progressSection.classList.add("d-none");
   bgProgressBlock.classList.add("d-none");
   meshroomProgressBlock.classList.add("d-none");
+  meshroomProgressBar.style.width = "0%";
+  meshroomProgressCount.textContent = "0 / 0";
   meshroomSteps.innerHTML = "";
 }
 
@@ -300,6 +304,10 @@ function updateProgressUI(data) {
   } else if (data.status === "running_meshroom") {
     bgProgressBlock.classList.add("d-none");
     meshroomProgressBlock.classList.remove("d-none");
+    const stepIndex = data.meshroom_step_index || 0;
+    const stepTotal = data.meshroom_step_total || 0;
+    meshroomProgressCount.textContent = `${stepIndex} / ${stepTotal}`;
+    meshroomProgressBar.style.width = `${stepTotal ? (stepIndex / stepTotal) * 100 : 0}%`;
     renderMeshroomSteps(data.meshroom_steps || [], data.meshroom_step);
   } else {
     bgProgressBlock.classList.add("d-none");

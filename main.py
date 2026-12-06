@@ -54,29 +54,30 @@ FALLBACK_CONFIG = {
 # classes), so it works on arbitrary scanned objects.
 BACKGROUND_REMOVAL_MODEL = "isnet-general-use"
 
-# Meshroom gives no overall percentage, so this best-effort, ordered list of
-# the default "photogrammetry" pipeline's node names is used to show which
-# step is currently running, by matching node names as they appear in the
-# log output. Not verified against every Meshroom version - adjust if a
-# node name differs or the UI never advances past a step.
-MESHROOM_PIPELINE_STEPS = [
-    "CameraInit",
-    "FeatureExtraction",
-    "ImageMatching",
-    "FeatureMatching",
-    "StructureFromMotion",
-    "PrepareDenseScene",
-    "DepthMap",
-    "DepthMapFilter",
-    "Meshing",
-    "MeshFiltering",
-    "MeshDecimate",
-    "Texturing",
-]
+# Meshroom gives no overall percentage, but meshroom_batch's own log output
+# names every step it is about to run, e.g.:
+#   Nodes to execute:  ['CameraInit_1', 'FeatureExtraction_1', ...]
+#   [3/18] ImageMatching
+# Parsing these directly (instead of guessing a fixed node list) stays
+# correct regardless of quality preset or Meshroom version.
+_NODE_LIST_PATTERN = re.compile(r"Nodes to execute:\s*\[(.*)\]")
+_STEP_LINE_PATTERN = re.compile(r"^\[(\d+)/(\d+)\]\s*(\S+)")
 
-_STEP_PATTERN = re.compile(
-    r"\b(" + "|".join(re.escape(name) for name in MESHROOM_PIPELINE_STEPS) + r")\b"
-)
+
+def parse_node_list(line: str) -> list[str] | None:
+    match = _NODE_LIST_PATTERN.search(line)
+    if not match:
+        return None
+    names = re.findall(r"'([^']+)'", match.group(1))
+    return [re.sub(r"_\d+$", "", name) for name in names]
+
+
+def parse_step_line(line: str) -> tuple[int, int, str] | None:
+    match = _STEP_LINE_PATTERN.match(line)
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2)), match.group(3)
+
 
 LOG_TAIL_BYTES = 20_000
 
@@ -112,13 +113,6 @@ def remove_backgrounds(image_paths: list[Path], log, progress: dict) -> None:
             log.flush()
 
 
-def detect_pipeline_step(line: str) -> str | None:
-    last_match = None
-    for match in _STEP_PATTERN.finditer(line):
-        last_match = match.group(1)
-    return last_match
-
-
 class ConfigDefaultsPayload(BaseModel):
     quality: str
     texture_side: str
@@ -133,6 +127,11 @@ class ConfigPayload(BaseModel):
 
 
 def load_config() -> dict:
+    if not CONFIG_PATH.exists():
+        CONFIG_PATH.write_text(
+            json.dumps(FALLBACK_CONFIG, indent=2), encoding="utf-8"
+        )
+
     config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
 
     port = config.get("port")
@@ -238,6 +237,9 @@ def run_meshroom(
         "current": 0,
         "total": len(image_paths),
         "step": None,
+        "step_index": 0,
+        "step_total": 0,
+        "steps": [],
     }
 
     log_file = scan_dir / "meshroom.log"
@@ -257,9 +259,18 @@ def run_meshroom(
             for line in process.stdout:
                 log.write(line)
                 log.flush()
-                step = detect_pipeline_step(line)
+
+                node_list = parse_node_list(line)
+                if node_list:
+                    progress["steps"] = node_list
+                    progress["step_total"] = len(node_list)
+
+                step = parse_step_line(line)
                 if step:
-                    progress["step"] = step
+                    step_index, step_total, step_name = step
+                    progress["step"] = step_name
+                    progress["step_index"] = step_index
+                    progress["step_total"] = step_total
             return_code = process.wait()
             if return_code != 0:
                 log.write(f"\nMeshroom process failed with exit code {return_code}\n")
@@ -457,7 +468,9 @@ def get_scan_status(scan_id: str) -> dict:
             "total": progress.get("total", 0),
         },
         "meshroom_step": progress.get("step"),
-        "meshroom_steps": MESHROOM_PIPELINE_STEPS,
+        "meshroom_step_index": progress.get("step_index", 0),
+        "meshroom_step_total": progress.get("step_total", 0),
+        "meshroom_steps": progress.get("steps", []),
     }
 
 
