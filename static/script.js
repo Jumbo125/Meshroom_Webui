@@ -33,10 +33,12 @@ const browseModal = new bootstrap.Modal(browseModalEl);
 const browseCurrentPath = document.getElementById("browseCurrentPath");
 const browseUpBtn = document.getElementById("browseUpBtn");
 const browseList = document.getElementById("browseList");
+const browseFilter = document.getElementById("browseFilter");
 const browseError = document.getElementById("browseError");
 
 let browseTargetInput = null;
 let browseParentPath = null;
+let currentBrowseEntries = [];
 
 let selectedFiles = [];
 let pollingHandle = null;
@@ -357,27 +359,48 @@ async function saveSettings() {
   }
 }
 
+function globToRegExp(glob) {
+  const escaped = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  const pattern = escaped.replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${pattern}$`, "i");
+}
+
+function matchesFilter(name, filterValue) {
+  const trimmed = filterValue.trim();
+  if (!trimmed) {
+    return true;
+  }
+  return globToRegExp(trimmed).test(name);
+}
+
+function renderFilteredList() {
+  browseList.innerHTML = "";
+  currentBrowseEntries
+    .filter((entry) => entry.is_dir || matchesFilter(entry.name, browseFilter.value))
+    .forEach((entry) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "list-group-item list-group-item-action";
+      item.textContent = `${entry.is_dir ? "📁" : "📄"} ${entry.name}`;
+      item.addEventListener("click", () => {
+        if (entry.is_dir) {
+          browseTo(entry.path);
+        } else {
+          selectBrowsePath(entry.path);
+        }
+      });
+      browseList.appendChild(item);
+    });
+}
+
 function renderBrowseEntries(data) {
   browseError.classList.add("d-none");
   browseCurrentPath.textContent = data.path || t("settings.browseDrives");
   browseParentPath = data.parent;
   browseUpBtn.disabled = !data.path;
+  currentBrowseEntries = data.entries;
 
-  browseList.innerHTML = "";
-  data.entries.forEach((entry) => {
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = "list-group-item list-group-item-action";
-    item.textContent = `${entry.is_dir ? "📁" : "📄"} ${entry.name}`;
-    item.addEventListener("click", () => {
-      if (entry.is_dir) {
-        browseTo(entry.path);
-      } else {
-        selectBrowsePath(entry.path);
-      }
-    });
-    browseList.appendChild(item);
-  });
+  renderFilteredList();
 }
 
 async function browseTo(path) {
@@ -409,6 +432,7 @@ function selectBrowsePath(path) {
 document.querySelectorAll(".browse-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     browseTargetInput = document.getElementById(btn.dataset.browseTarget);
+    browseFilter.value = "";
     browseModal.show();
     browseTo(browseTargetInput.value.trim());
   });
@@ -417,6 +441,8 @@ document.querySelectorAll(".browse-btn").forEach((btn) => {
 browseUpBtn.addEventListener("click", () => {
   browseTo(browseParentPath);
 });
+
+browseFilter.addEventListener("input", renderFilteredList);
 
 settingsModalEl.addEventListener("show.bs.modal", openSettings);
 settingsSaveBtn.addEventListener("click", saveSettings);
