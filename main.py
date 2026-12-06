@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import string
 import subprocess
@@ -53,7 +54,34 @@ FALLBACK_CONFIG = {
 # classes), so it works on arbitrary scanned objects.
 BACKGROUND_REMOVAL_MODEL = "isnet-general-use"
 
+# Meshroom gives no overall percentage, so this best-effort, ordered list of
+# the default "photogrammetry" pipeline's node names is used to show which
+# step is currently running, by matching node names as they appear in the
+# log output. Not verified against every Meshroom version - adjust if a
+# node name differs or the UI never advances past a step.
+MESHROOM_PIPELINE_STEPS = [
+    "CameraInit",
+    "FeatureExtraction",
+    "ImageMatching",
+    "FeatureMatching",
+    "StructureFromMotion",
+    "PrepareDenseScene",
+    "DepthMap",
+    "DepthMapFilter",
+    "Meshing",
+    "MeshFiltering",
+    "MeshDecimate",
+    "Texturing",
+]
+
+_STEP_PATTERN = re.compile(
+    r"\b(" + "|".join(re.escape(name) for name in MESHROOM_PIPELINE_STEPS) + r")\b"
+)
+
 LOG_TAIL_BYTES = 20_000
+
+# scan_id -> {"stage": ..., "current": int, "total": int, "step": str | None}
+SCAN_PROGRESS: dict[str, dict] = {}
 
 _rembg_session = None
 
@@ -65,23 +93,30 @@ def get_rembg_session():
     return _rembg_session
 
 
-def remove_backgrounds(input_dir: Path, log) -> None:
+def remove_backgrounds(image_paths: list[Path], log, progress: dict) -> None:
     session = get_rembg_session()
-    for image_path in sorted(input_dir.iterdir()):
-        if image_path.suffix.lower() not in ALLOWED_IMAGE_EXTENSIONS:
-            continue
+    for image_path in image_paths:
         try:
             cutout = remove(
                 image_path.read_bytes(), session=session, bgcolor=(0, 0, 0, 255)
             )
         except Exception as exc:
             log.write(f"Background removal failed for {image_path.name}: {exc}\n")
-            continue
+        else:
+            png_path = image_path.with_suffix(".png")
+            png_path.write_bytes(cutout)
+            if png_path != image_path:
+                image_path.unlink()
+        finally:
+            progress["current"] += 1
+            log.flush()
 
-        png_path = image_path.with_suffix(".png")
-        png_path.write_bytes(cutout)
-        if png_path != image_path:
-            image_path.unlink()
+
+def detect_pipeline_step(line: str) -> str | None:
+    last_match = None
+    for match in _STEP_PATTERN.finditer(line):
+        last_match = match.group(1)
+    return last_match
 
 
 class ConfigDefaultsPayload(BaseModel):
@@ -195,15 +230,45 @@ def run_meshroom(
         *param_overrides,
     ]
 
+    image_paths = [
+        p for p in sorted(input_dir.iterdir()) if p.suffix.lower() in ALLOWED_IMAGE_EXTENSIONS
+    ]
+    progress = SCAN_PROGRESS[scan_id] = {
+        "stage": "removing_background",
+        "current": 0,
+        "total": len(image_paths),
+        "step": None,
+    }
+
     log_file = scan_dir / "meshroom.log"
     with log_file.open("w", encoding="utf-8") as log:
         log.write("Removing backgrounds from input images...\n")
         log.flush()
-        remove_backgrounds(input_dir, log)
+        remove_backgrounds(image_paths, log, progress)
+
+        progress["stage"] = "running_meshroom"
+        log.write("\nStarting Meshroom...\n")
+        log.flush()
+
         try:
-            subprocess.run(cmd, check=True, stdout=log, stderr=log)
+            process = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            )
+            for line in process.stdout:
+                log.write(line)
+                log.flush()
+                step = detect_pipeline_step(line)
+                if step:
+                    progress["step"] = step
+            return_code = process.wait()
+            if return_code != 0:
+                log.write(f"\nMeshroom process failed with exit code {return_code}\n")
+                progress["stage"] = "failed"
+            else:
+                progress["stage"] = "completed"
         except Exception as exc:
             log.write(f"\nMeshroom process failed: {exc}\n")
+            progress["stage"] = "failed"
 
 
 def list_drives() -> list[dict]:
@@ -379,13 +444,20 @@ def browse(path: str | None = None) -> dict:
 
 
 @app.get("/scans/{scan_id}/status")
-def get_scan_status(scan_id: str) -> dict[str, str | bool]:
+def get_scan_status(scan_id: str) -> dict:
     output_dir = resolve_scan_dir(scan_id) / "output"
     obj_path = find_textured_obj(output_dir)
     ready = obj_path is not None
+    progress = SCAN_PROGRESS.get(scan_id, {})
     return {
         "ready": ready,
-        "status": "completed" if ready else "processing",
+        "status": "completed" if ready else progress.get("stage", "processing"),
+        "background_removal": {
+            "current": progress.get("current", 0),
+            "total": progress.get("total", 0),
+        },
+        "meshroom_step": progress.get("step"),
+        "meshroom_steps": MESHROOM_PIPELINE_STEPS,
     }
 
 

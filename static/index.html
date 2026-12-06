@@ -164,6 +164,32 @@
         <p id="statusText" class="mb-0"></p>
       </div>
 
+      <div class="mt-3 d-none text-start" id="progressSection">
+        <div class="mb-3 d-none" id="bgProgressBlock">
+          <div class="d-flex justify-content-between small mb-1">
+            <span data-i18n="progress.bgRemoval">Hintergrund wird entfernt...</span>
+            <span id="bgProgressCount">0 / 0</span>
+          </div>
+          <progress id="bgProgressBar" class="w-100" value="0" max="1"></progress>
+        </div>
+
+        <div class="d-none" id="meshroomProgressBlock">
+          <div class="small mb-1" data-i18n="progress.meshroomRunning">
+            Meshroom läuft...
+          </div>
+          <div class="progress mb-2" role="progressbar" style="height: 0.5rem">
+            <div
+              class="progress-bar progress-bar-striped progress-bar-animated bg-success"
+              style="width: 100%"
+            ></div>
+          </div>
+          <ol
+            id="meshroomSteps"
+            class="list-group list-group-horizontal flex-wrap small gap-1"
+          ></ol>
+        </div>
+      </div>
+
       <div class="mt-3 d-none" id="logPanel">
         <p class="fw-semibold mb-1" data-i18n="logHeading">Meshroom-Ausgabe</p>
         <pre

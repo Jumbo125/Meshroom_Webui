@@ -35,6 +35,10 @@
     "removeAria": "{name} entfernen",
     "langButton": "EN",
     "logHeading": "Meshroom-Ausgabe",
+    "progress": {
+      "bgRemoval": "Hintergrund wird entfernt...",
+      "meshroomRunning": "Meshroom läuft..."
+    },
     "settings": {
       "tooltip": "Einstellungen",
       "title": "Einstellungen",
@@ -64,7 +68,8 @@
       "uploadError": "Server nicht erreichbar oder Upload fehlgeschlagen. Backend und Netzwerk prüfen.",
       "ready": "3D-Modell fertig. Download startet.",
       "polling": "Verarbeitung läuft... das kann mehrere Minuten dauern.",
-      "pollingError": "Server beim Abfragen des Status nicht erreichbar."
+      "pollingError": "Server beim Abfragen des Status nicht erreichbar.",
+      "failed": "Verarbeitung fehlgeschlagen. Details siehe Meshroom-Ausgabe unten."
     }
   },
   "en": {
@@ -103,6 +108,10 @@
     "removeAria": "Remove {name}",
     "langButton": "DE",
     "logHeading": "Meshroom output",
+    "progress": {
+      "bgRemoval": "Removing background...",
+      "meshroomRunning": "Meshroom is running..."
+    },
     "settings": {
       "tooltip": "Settings",
       "title": "Settings",
@@ -132,7 +141,8 @@
       "uploadError": "Server unreachable or upload failed. Check backend and network.",
       "ready": "3D model ready. Download starting.",
       "polling": "Processing... this can take several minutes.",
-      "pollingError": "Server unreachable while polling status."
+      "pollingError": "Server unreachable while polling status.",
+      "failed": "Processing failed. See the Meshroom output below for details."
     }
   }
 }

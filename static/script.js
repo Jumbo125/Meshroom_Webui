@@ -16,6 +16,13 @@ const settingsBtn = document.getElementById("settingsBtn");
 const logPanel = document.getElementById("logPanel");
 const logOutput = document.getElementById("logOutput");
 
+const progressSection = document.getElementById("progressSection");
+const bgProgressBlock = document.getElementById("bgProgressBlock");
+const bgProgressBar = document.getElementById("bgProgressBar");
+const bgProgressCount = document.getElementById("bgProgressCount");
+const meshroomProgressBlock = document.getElementById("meshroomProgressBlock");
+const meshroomSteps = document.getElementById("meshroomSteps");
+
 const settingsModalEl = document.getElementById("settingsModal");
 const settingsModal = new bootstrap.Modal(settingsModalEl);
 const settingMeshroomPath = document.getElementById("settingMeshroomPath");
@@ -253,6 +260,53 @@ async function updateLog(scanId) {
   }
 }
 
+function hideProgress() {
+  progressSection.classList.add("d-none");
+  bgProgressBlock.classList.add("d-none");
+  meshroomProgressBlock.classList.add("d-none");
+  meshroomSteps.innerHTML = "";
+}
+
+function renderMeshroomSteps(steps, currentStep) {
+  const currentIndex = steps.indexOf(currentStep);
+  meshroomSteps.innerHTML = "";
+  steps.forEach((step, index) => {
+    const li = document.createElement("li");
+    li.className = "list-group-item py-1 px-2";
+    li.textContent = step;
+    if (currentIndex === -1) {
+      li.classList.add("text-body-secondary");
+    } else if (index < currentIndex) {
+      li.classList.add("list-group-item-success");
+    } else if (index === currentIndex) {
+      li.classList.add("list-group-item-primary", "fw-semibold");
+    } else {
+      li.classList.add("text-body-secondary");
+    }
+    meshroomSteps.appendChild(li);
+  });
+}
+
+function updateProgressUI(data) {
+  progressSection.classList.remove("d-none");
+
+  if (data.status === "removing_background") {
+    bgProgressBlock.classList.remove("d-none");
+    meshroomProgressBlock.classList.add("d-none");
+    const { current = 0, total = 0 } = data.background_removal || {};
+    bgProgressBar.max = Math.max(total, 1);
+    bgProgressBar.value = current;
+    bgProgressCount.textContent = `${current} / ${total}`;
+  } else if (data.status === "running_meshroom") {
+    bgProgressBlock.classList.add("d-none");
+    meshroomProgressBlock.classList.remove("d-none");
+    renderMeshroomSteps(data.meshroom_steps || [], data.meshroom_step);
+  } else {
+    bgProgressBlock.classList.add("d-none");
+    meshroomProgressBlock.classList.add("d-none");
+  }
+}
+
 async function pollScanStatus(scanId) {
   try {
     const res = await fetch(`${API_BASE}/scans/${scanId}/status`);
@@ -267,11 +321,22 @@ async function pollScanStatus(scanId) {
       clearInterval(pollingHandle);
       pollingHandle = null;
       setBusy(false);
+      hideProgress();
       showStatus("status.ready");
       window.location.href = `${API_BASE}/scans/${scanId}/model`;
       return;
     }
 
+    if (data.status === "failed") {
+      clearInterval(pollingHandle);
+      pollingHandle = null;
+      setBusy(false);
+      hideProgress();
+      showStatus("status.failed", {}, true);
+      return;
+    }
+
+    updateProgressUI(data);
     showStatus("status.polling");
   } catch (error) {
     console.error(error);
@@ -288,6 +353,7 @@ function beginPolling(scanId) {
   if (pollingHandle) {
     clearInterval(pollingHandle);
   }
+  hideProgress();
   pollScanStatus(scanId);
   pollingHandle = setInterval(() => {
     pollScanStatus(scanId);

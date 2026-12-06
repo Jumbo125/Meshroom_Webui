@@ -36,7 +36,7 @@ Meshroom itself must be installed on the processing PC
 4. Frontend polls `GET /scans/{scan_id}/status` every 5 seconds, and also fetches `GET /scans/{scan_id}/log` to show the raw Meshroom output in a live-updating panel.
 5. When backend detects `texturedMesh.obj`, frontend triggers `GET /scans/{scan_id}/model`.
 
-Meshroom runs purely as a CLI subprocess - there is no structured progress percentage, only raw log text (shown live in the UI) plus "still running" vs. "`texturedMesh.obj` exists".
+Meshroom runs purely as a CLI subprocess - there is no structured progress percentage from Meshroom itself. See "Progress Display" below for how the UI still shows step-by-step progress.
 
 > The exact `--paramOverrides` node/parameter naming and the multi-value syntax can vary between Meshroom versions. Verify with `meshroom_batch.exe --help` on your installation if a setting doesn't seem to take effect.
 
@@ -47,6 +47,16 @@ Before Meshroom runs, the backend removes the background from every uploaded ima
 This replaces an earlier approach that tried to use AliceVision's own `ImageSegmentation` node (via `--paramOverrides`), which doesn't work with the default `meshroom_batch` pipeline (that node isn't part of it, so the override aborted every run) and would have needed a custom Meshroom pipeline graph to fix. `isnet-general-use` is also class-agnostic (works on arbitrary objects), unlike `ImageSegmentation`'s fixed set of COCO classes.
 
 The model is downloaded automatically by `rembg` on first use (cached locally afterwards). A failure on a single image (e.g. an unsupported format) is logged to `meshroom.log` and skipped - it does not abort the scan.
+
+## Progress Display
+
+Since neither the background removal step nor Meshroom itself report an overall percentage, the UI shows progress in two stages instead, driven by `GET /scans/{scan_id}/status`:
+
+1. **Removing background** - a determinate `<progress>` bar with an `x / y images` counter, backed by an exact count the backend controls itself.
+2. **Running Meshroom** - an indeterminate, animated progress bar plus a step list (`CameraInit → FeatureExtraction → ... → Texturing`) with the current step highlighted. The backend detects the current step by matching known AliceVision node names against the live `meshroom_batch` log output as it streams in.
+3. If `meshroom_batch` exits with a non-zero code, the status becomes `failed` and the UI shows an error instead of polling forever.
+
+> The node-name list used for step detection (`MESHROOM_PIPELINE_STEPS` in `main.py`) is a best-effort guess at the default "photogrammetry" pipeline's node order and isn't verified against every Meshroom version. If the step indicator never advances past a certain point, check `meshroom.log` for the actual node names being logged and adjust the list.
 
 ## Settings Dialog (⚙ in the UI)
 
@@ -69,8 +79,10 @@ Saving calls `POST /api/settings`, which validates the values, rewrites `config.
   - Returns: `{ "scan_id": "..." }`
 
 - `GET /scans/{scan_id}/status`
-  - Returns whether OBJ is ready
-  - Example: `{ "ready": true, "status": "completed" }`
+  - Returns whether the OBJ is ready, plus progress details (see "Progress Display" above)
+  - `status` is one of `removing_background`, `running_meshroom`, `completed`, `failed`
+  - Example while running: `{ "ready": false, "status": "running_meshroom", "background_removal": { "current": 12, "total": 12 }, "meshroom_step": "DepthMap", "meshroom_steps": ["CameraInit", "FeatureExtraction", "...", "Texturing"] }`
+  - Example when done: `{ "ready": true, "status": "completed", "background_removal": { "current": 12, "total": 12 }, "meshroom_step": "Texturing", "meshroom_steps": [...] }`
 
 - `GET /scans/{scan_id}/log`
   - Returns the tail of `meshroom.log` for that scan: `{ "log": "..." }`
