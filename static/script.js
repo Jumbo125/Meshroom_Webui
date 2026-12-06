@@ -268,10 +268,12 @@ function hideProgress() {
   meshroomProgressBlock.classList.add("d-none");
   meshroomProgressBar.style.width = "0%";
   meshroomProgressCount.textContent = "0 / 0";
+  meshroomProgressBar.classList.remove("bg-danger");
+  meshroomProgressBar.classList.add("bg-success", "progress-bar-animated");
   meshroomSteps.innerHTML = "";
 }
 
-function renderMeshroomSteps(steps, currentStep) {
+function renderMeshroomSteps(steps, currentStep, failed) {
   const currentIndex = steps.indexOf(currentStep);
   meshroomSteps.innerHTML = "";
   steps.forEach((step, index) => {
@@ -283,7 +285,10 @@ function renderMeshroomSteps(steps, currentStep) {
     } else if (index < currentIndex) {
       li.classList.add("list-group-item-success");
     } else if (index === currentIndex) {
-      li.classList.add("list-group-item-primary", "fw-semibold");
+      li.classList.add(
+        failed ? "list-group-item-danger" : "list-group-item-primary",
+        "fw-semibold"
+      );
     } else {
       li.classList.add("text-body-secondary");
     }
@@ -294,21 +299,29 @@ function renderMeshroomSteps(steps, currentStep) {
 function updateProgressUI(data) {
   progressSection.classList.remove("d-none");
 
-  if (data.status === "removing_background") {
-    bgProgressBlock.classList.remove("d-none");
-    meshroomProgressBlock.classList.add("d-none");
-    const { current = 0, total = 0 } = data.background_removal || {};
-    bgProgressBar.max = Math.max(total, 1);
-    bgProgressBar.value = current;
-    bgProgressCount.textContent = `${current} / ${total}`;
-  } else if (data.status === "running_meshroom") {
+  const failed = data.status === "failed";
+  const meshroomActive =
+    data.status === "running_meshroom" ||
+    (failed && (data.meshroom_step_total || 0) > 0);
+
+  if (meshroomActive) {
     bgProgressBlock.classList.add("d-none");
     meshroomProgressBlock.classList.remove("d-none");
     const stepIndex = data.meshroom_step_index || 0;
     const stepTotal = data.meshroom_step_total || 0;
     meshroomProgressCount.textContent = `${stepIndex} / ${stepTotal}`;
     meshroomProgressBar.style.width = `${stepTotal ? (stepIndex / stepTotal) * 100 : 0}%`;
-    renderMeshroomSteps(data.meshroom_steps || [], data.meshroom_step);
+    meshroomProgressBar.classList.toggle("bg-danger", failed);
+    meshroomProgressBar.classList.toggle("bg-success", !failed);
+    meshroomProgressBar.classList.toggle("progress-bar-animated", !failed);
+    renderMeshroomSteps(data.meshroom_steps || [], data.meshroom_step, failed);
+  } else if (data.status === "removing_background" || failed) {
+    meshroomProgressBlock.classList.add("d-none");
+    bgProgressBlock.classList.remove("d-none");
+    const { current = 0, total = 0 } = data.background_removal || {};
+    bgProgressBar.max = Math.max(total, 1);
+    bgProgressBar.value = current;
+    bgProgressCount.textContent = `${current} / ${total}`;
   } else {
     bgProgressBlock.classList.add("d-none");
     meshroomProgressBlock.classList.add("d-none");
@@ -339,7 +352,7 @@ async function pollScanStatus(scanId) {
       clearInterval(pollingHandle);
       pollingHandle = null;
       setBusy(false);
-      hideProgress();
+      updateProgressUI(data);
       showStatus(
         "status.failed",
         { message: data.error_message || t("status.failedGeneric") },
