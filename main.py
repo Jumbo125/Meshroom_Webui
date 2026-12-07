@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from rembg import new_session, remove
 
-SCANS_DIR = Path("./scans")
+SCANS_DIR = Path(__file__).parent / "scans"
 STATIC_DIR = Path(__file__).parent / "static"
 CONFIG_PATH = Path(__file__).parent / "config.json"
 
